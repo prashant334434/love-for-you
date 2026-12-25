@@ -1,59 +1,130 @@
 'use strict';
-/* A soft piano loop, composed here and rendered in the browser, so there is no audio file and no licence.
-   To use your own track instead, make music.loop() return its decoded AudioBuffer. */
+/* Background music: streams your MP3 starting from 40 seconds, looping back to 40s when it ends. */
 const music = {
-  on: false, muted: false, ctx: null, voice: null, made: null,
+  src: encodeURI('/Tum Se Tum Tak(KoshalWorld.Com).mp3'),
+  startAt: 40,
+  targetVolume: 0.8,
+  on: false,
+  muted: false,
+  audio: null,
+  fade: 0,
+  turn: 0,
+  pausedByTab: false,
 
-  loop() { return this.made ??= this.render().catch(e => { this.made = null; throw e; }); },
-  async render() {
-    const RATE = 22050, BAR = 4, LONG = 8 * BAR, TAIL = 7;       // nothing here is above 4 kHz
-    const c = new OfflineAudioContext(2, (LONG + TAIL) * RATE, RATE);
-    const room = c.createConvolver(), wet = c.createGain(), dry = c.createGain(), air = c.createBuffer(2, 3 * RATE, RATE);
-    for (const ch of [0, 1]) { const d = air.getChannelData(ch); for (let i = 0, low = 0; i < d.length; i++) { low += .25 * (Math.random() * 2 - 1 - low); d[i] = low * (1 - i / d.length) ** 3; } }
-    room.buffer = air; wet.gain.value = .5; dry.connect(c.destination); dry.connect(room).connect(wet).connect(c.destination);
-    const tone = (hz, at, loud, attack, fall, side) => {
-      const o = c.createOscillator(), g = c.createGain(), p = c.createStereoPanner(); o.frequency.value = hz; p.pan.value = side;
-      g.gain.setValueAtTime(0, at); g.gain.linearRampToValueAtTime(loud, at + attack); g.gain.setTargetAtTime(0, at + attack, fall);
-      o.connect(g).connect(p).connect(dry); o.start(at); o.stop(at + attack + fall * 7);
+  ensure() {
+    if (this.audio) return this.audio;
+    const a = new Audio();
+    a.preload = 'auto';
+    a.src = this.src;
+    a.volume = 0;
+    a.addEventListener('ended', () => {
+      if (!this.on || this.muted) return;
+      a.currentTime = this.targetTime(a);
+      a.play().catch(e => { console.error(e); this.on = false; this.show(); });
+    });
+    this.audio = a;
+    return a;
+  },
+
+  targetTime(a) {
+    return Number.isFinite(a.duration) && a.duration > 0
+      ? Math.min(this.startAt, Math.max(0, a.duration - 0.1))
+      : this.startAt;
+  },
+
+  // Preloads audio so playback starts promptly when the photo begins playing.
+  loop() {
+    this.ensure();
+    return Promise.resolve();
+  },
+
+  ramp(to, ms, onDone) {
+    cancelAnimationFrame(this.fade);
+    const a = this.audio;
+    if (!a) return onDone?.();
+    const from = a.volume, start = performance.now();
+    const step = now => {
+      const p = Math.min(1, (now - start) / ms);
+      try { a.volume = from + (to - from) * p; } catch {}
+      if (p < 1) this.fade = requestAnimationFrame(step);
+      else { this.fade = 0; onDone?.(); }
     };
-    const hz = n => 440 * 2 ** ((n - 69) / 12);
-    const piano = (n, at, loud) => [1, .32, .12, .05].forEach((k, i) => tone(hz(n) * (i + 1) * (1 + i * i * .0003), at, loud * k, .012, 1.1 / (i + 1), (n - 66) / 40));
-    const chords = [[38, 57, 62, 66], [35, 54, 62, 66], [43, 59, 62, 66], [45, 57, 61, 64], [38, 57, 62, 66], [42, 57, 61, 66], [43, 59, 62, 67], [45, 57, 62, 64]];
-    const tune = [[0, 78], [2.5, 76], [4, 74], [7, 73], [8, 74], [10, 71], [12, 69], [16, 78], [18.5, 81], [20, 78], [23, 76], [24, 74], [26, 76], [28, 73], [30, 69]];
-    chords.forEach((ch, b) => {
-      const at = b * BAR; piano(ch[0], at, .2);
-      [1, 2, 3, 2, 1, 2, 3].forEach((k, i) => piano(ch[k], at + .5 + i * .5, .075 + .015 * (i % 2)));
-      for (const n of ch.slice(1)) for (const d of [.998, 1.002]) tone(hz(n) * d, at, .012, 1.6, 1.2, (d - 1) * 300);   // a quiet breath under it
-    });
-    for (const [t, n] of tune) piano(n, t, .15);
-    const all = await c.startRendering(), out = new AudioBuffer({ length: LONG * RATE, numberOfChannels: 2, sampleRate: RATE });
-    let top = 0; const half = [0, 1].map(ch => {                         // the last echoes are laid over the start, so it loops cleanly
-      const d = all.getChannelData(ch), n = LONG * RATE; for (let i = n; i < d.length; i++) d[i - n] += d[i]; return d.subarray(0, n);
-    });
-    for (const d of half) for (const v of d) top = Math.max(top, Math.abs(v));
-    half.forEach((d, ch) => { const to = out.getChannelData(ch); for (let i = 0; i < to.length; i++) to[i] = d[i] / top * .6; });
-    return out;
+    this.fade = requestAnimationFrame(step);
   },
 
-  // call from a click or tap: browsers keep a page silent until then
-  async play() {
+  // Call from a click or tap: browsers keep a page silent until then.
+  // Pass restart = true to jump back to 40 seconds.
+  async play(restart = false) {
     if (this.muted) return;
-    this.stop(); this.on = true; this.show();
-    const me = this.turn = {};
+    const me = ++this.turn;
+    const a = this.ensure();
+    const needSeek = restart || a.currentTime < this.startAt;
+    this.on = true;
+    this.pausedByTab = false;
+    this.show();
+    cancelAnimationFrame(this.fade);
+    try { a.volume = 0; } catch {}
+
+    const fadeIn = () => {
+      if (this.turn === me && this.on && !a.paused) this.ramp(this.targetVolume, 1200);
+    };
+
+    const seekAndFade = () => {
+      if (this.turn !== me || !this.on) return;
+      const target = this.targetTime(a);
+      if (Math.abs(a.currentTime - target) < 0.5) { fadeIn(); return; }
+      const onSeeked = () => { if (this.turn === me && this.on) fadeIn(); };
+      a.addEventListener('seeked', onSeeked, { once: true });
+      try { a.currentTime = target; } catch { a.removeEventListener('seeked', onSeeked); onSeeked(); }
+    };
+
+    if (needSeek && a.readyState >= 1) {
+      try { a.currentTime = this.targetTime(a); } catch {}
+    }
+
     try {
-      this.ctx ??= new AudioContext(); this.ctx.resume();
-      const buffer = await this.loop(); if (this.turn !== me || !this.on) return;
-      const src = this.ctx.createBufferSource(), gain = this.ctx.createGain(), now = this.ctx.currentTime;
-      src.buffer = buffer; src.loop = true; gain.gain.setValueAtTime(0, now); gain.gain.linearRampToValueAtTime(.8, now + 1.2);
-      src.connect(gain).connect(this.ctx.destination); src.start(); this.voice = { src, gain };
-    } catch (e) { console.error(e); this.on = false; this.show(); }     // the portrait works without it
+      // Start synchronously within the user gesture so Safari/iOS allows playback.
+      await a.play();
+      if (this.turn !== me || !this.on) { a.pause(); return; }
+      if (!needSeek) fadeIn();
+      else if (a.readyState >= 1) seekAndFade();
+      else a.addEventListener('loadedmetadata', seekAndFade, { once: true });
+    } catch (e) {
+      if (this.turn !== me) return;
+      console.error(e);
+      this.on = false;
+      this.show();
+    }
   },
+
   stop() {
-    this.on = false; this.show(); if (!this.voice) return;
-    const { src, gain } = this.voice, now = this.ctx.currentTime; this.voice = null;
-    gain.gain.cancelScheduledValues(now); gain.gain.setTargetAtTime(0, now, .15); src.stop(now + 1);
+    const me = ++this.turn;
+    this.on = false;
+    this.pausedByTab = false;
+    this.show();
+    const a = this.audio;
+    if (!a) return;
+    this.ramp(0, 250, () => {
+      if (this.turn === me && !this.on) a.pause();
+    });
   },
-  show() { const b = document.getElementById('sound'); b.setAttribute('aria-pressed', this.on); b.title = this.on ? 'Turn music off' : 'Turn music on'; },
+
+  show() {
+    const b = document.getElementById('sound');
+    if (!b) return;
+    b.setAttribute('aria-pressed', this.on);
+    b.title = this.on ? 'Turn music off' : 'Turn music on';
+  },
 };
+
 document.getElementById('sound').onclick = () => { music.muted = music.on; music.on ? music.stop() : music.play(); };
-document.addEventListener('visibilitychange', () => { if (music.ctx) document.hidden ? music.ctx.suspend() : music.ctx.resume(); });
+document.addEventListener('visibilitychange', () => {
+  const a = music.audio;
+  if (!a) return;
+  if (document.hidden) {
+    if (music.on && !a.paused) { music.pausedByTab = true; a.pause(); }
+  } else if (music.pausedByTab && music.on && !music.muted) {
+    music.pausedByTab = false;
+    a.play().catch(() => {});
+  }
+});

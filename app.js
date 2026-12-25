@@ -208,7 +208,7 @@ $('crop').addEventListener('close', () => { crop = null; grips.clear(); });
 $('use').onclick = () => {
   const c = document.createElement('canvas'); c.width = PW; c.height = PH;
   const x = c.getContext('2d'); x.imageSmoothingQuality = 'high'; x.drawImage(crop.src, ...cropBox(), 0, 0, PW, PH);
-  $('crop').close(); show('made'); setPhoto(c); music.play();
+  $('crop').close(); show('made'); setPhoto(c); music.play(true);
   stage.scrollIntoView({ block: 'nearest', behavior: calm.matches ? 'auto' : 'smooth' });
 };
 for (const b of document.querySelectorAll('[data-pick]')) b.onclick = () => $('file').click();
@@ -225,7 +225,7 @@ function show(mode) {
 const ending = () => $('ending').textContent = words();
 $('words').oninput = ending;
 for (const r of document.getElementsByName('style')) r.onchange = () => { colourTo = +r.value; };
-$('again').onclick = $('again2').onclick = () => { play(); music.play(); };
+$('again').onclick = $('again2').onclick = () => { play(); music.play(true); };
 $('agree').onchange = () => fail('');
 
 const canvasBlob = (c, type, q) => new Promise((yes, no) => c.toBlob(b => b ? yes(b) : no(Error('no image')), type, q));
@@ -254,7 +254,7 @@ $('save').onclick = () => busy($('save'), 'Preparing…', async () => {
   } catch (e) { console.error(e); fail('The image couldn’t be saved. Close other tabs to free some memory, then try again.'); }
 });
 
-/* Creating a short link uploads a small copy of the photo, the words and the style to Netlify Blobs
+/* Creating a short link uploads a small copy of the photo, the words and the style to the server
    and returns /g/<id>. Opening it loads the gift and builds the portrait on the recipient's screen. */
 async function encodePhoto() {
   const c = document.createElement('canvas'); c.width = 256; c.height = 320;
@@ -282,13 +282,13 @@ async function makeLink() {
   try { data = await res.json(); } catch {}
   if (!res.ok || !data?.url) {
     throw new Error(data?.error || (res.status === 404
-      ? 'Short-link storage isn’t running here. Deploy via Netlify CLI or Git (or run netlify dev).'
+      ? 'Short-link storage isn’t running here. Open the deployed site to create a link.'
       : 'The link couldn’t be made. Try again.'));
   }
   return data.url;
 }
 // No payment provider is connected, so this charges nothing and says so. To sell links, take and
-// verify the payment on a server (create-gift.mjs) before saving the gift and returning the link.
+// verify the payment on a server (api/gifts/index.js) before saving the gift and returning the link.
 $('get').onclick = () => busy($('get'), 'Creating link…', async () => {
   fail('');
   if (!$('agree').checked) { fail('Tick the box to agree first.'); return $('agree').focus(); }
@@ -319,7 +319,7 @@ async function openGift(code, wordsText, isColour) {
   colour = colourTo = +Boolean(isColour);
   $('own').href = '/'; ending(); show('gift');
   // a gift can't make sound until it is touched, so the first touch or key starts the music
-  const first = e => { removeEventListener('pointerup', first); removeEventListener('keydown', first); if (!music.on && !e.target.closest?.('button, a')) music.play(); };
+  const first = e => { removeEventListener('pointerup', first); removeEventListener('keydown', first); if (!music.on && !e.target.closest?.('button, a')) music.play(true); };
   addEventListener('pointerup', first); addEventListener('keydown', first);
   return setPhoto(toCanvas(img));
 }
