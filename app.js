@@ -317,7 +317,7 @@ async function openGift(code, wordsText, isColour) {
   const img = await load(`data:image/${code[0] === 'w' ? 'webp' : 'jpeg'};base64,${code.slice(1).replace(/-/g, '+').replace(/_/g, '/')}`);
   $('words').value = (wordsText || DEFAULT_WORDS).slice(0, 40);
   colour = colourTo = +Boolean(isColour);
-  $('own').href = '/'; ending(); show('gift');
+  ending(); show('gift');
   // a gift can't make sound until it is touched, so the first touch or key starts the music
   const first = e => { removeEventListener('pointerup', first); removeEventListener('keydown', first); if (!music.on && !e.target.closest?.('button, a')) music.play(true); };
   addEventListener('pointerup', first); addEventListener('keydown', first);
